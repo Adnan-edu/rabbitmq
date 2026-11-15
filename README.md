@@ -1,28 +1,797 @@
-# rabbitmq
+# RabbitMQ Learning Project — All Examples (1–8)
 
-RabbitMQ learning project with a first producer/consumer app.
+A hands-on RabbitMQ learning project with eight progressive examples, from a first producer/consumer app through exchange types, routing patterns, request/reply, and advanced exchange options. Every example uses the [Pika](https://pika.readthedocs.io/) Python client and connects to RabbitMQ at `localhost:5672`.
 
-## Structure
+## High-Level Overview
 
-- `main.py` — root entry point
-- `1-FIRST-RABBITMQ-APP/` — first RabbitMQ app
-  - `producer.py` — publishes a message to the `letterbox` queue
-  - `consumer.py` — consumes messages from the `letterbox` queue
-- `install-rabbitmq-macos-docker.md` — guide to run RabbitMQ on macOS with Docker
+| # | Directory | Pattern / Exchange Type | What it demonstrates |
+|---|-----------|-------------------------|----------------------|
+| 1 | `1-FIRST-RABBITMQ-APP/` | Default (unnamed) exchange | First producer/consumer app publishing to a durable `letterbox` queue. |
+| 2 | `2-COMPETING-CONSUMERS/` | Default (unnamed) exchange | Competing consumers: multiple workers share one queue and each message is processed by exactly one consumer. |
+| 3 | `3-PUB-SUB/` | Fanout exchange | Publish/subscribe broadcasting: one message is copied to every bound queue. |
+| 4 | `4-ROUTING/` | Direct exchange | Selective routing using exact routing-key / binding-key matches. |
+| 5 | `5-TOPICS/` | Topic exchange | Pattern-based routing with `*` (one word) and `#` (zero or more words) wildcards. |
+| 6 | `6-REQUEST-REPLY/` | Default exchange + `reply_to` | Request/reply (RPC) pattern using correlation IDs and a temporary callback queue. |
+| 7 | `7-OTHER-EXCHANGES/` | Headers, exchange-to-exchange, consistent-hash | Headers-based routing, composing exchanges, and consistent-hash distribution. |
+| 8 | `8-Exchange-Options/` | Alternate, dead-letter, manual ack | Alternate exchange fallback, dead-letter exchange on TTL expiry, and manual acknowledgement/rejection. |
 
-## Run the app
+## Table of Contents
+
+- [Prerequisites](#prerequisites)
+- [Common setup — run RabbitMQ](#common-setup--run-rabbitmq)
+- [1-FIRST-RABBITMQ-APP — First producer/consumer app](#1-first-rabbitmq-app)
+- [2-COMPETING-CONSUMERS — Competing consumers](#2-competing-consumers)
+- [3-PUB-SUB — Publish/subscribe (fanout exchange)](#3-pub-sub-publishsubscribe-fanout-exchange)
+- [4-ROUTING — Direct exchange routing](#4-routing-direct-exchange-routing)
+- [5-TOPICS — Topic exchange](#5-topics-topic-exchange)
+- [6-REQUEST-REPLY — Request/reply pattern](#6-request-reply-requestreply-pattern)
+- [7-OTHER-EXCHANGES — Headers, exchange-to-exchange, consistent-hash](#7-other-exchanges)
+- [8-Exchange-Options — Alternate, dead-letter, manual ack](#8-exchange-options)
+- [Diagrams index](#diagrams-index)
+
+---
+
+## Prerequisites
+
+- **Python 3.13 or newer** (see the root [`.python-version`](.python-version)).
+- **[Pika](https://pika.readthedocs.io/)**, the RabbitMQ Python client:
+
+  ```bash
+  python -m pip install pika
+  ```
+
+- **RabbitMQ** reachable at `localhost:5672` with the default `guest` / `guest` credentials.
+
+All examples use Pika's defaults: port `5672`, virtual host `/`, username/password `guest` / `guest`.
+
+---
+
+## Common setup — run RabbitMQ
+
+The recommended way to run RabbitMQ locally is with Docker:
 
 ```bash
-# Start RabbitMQ (Docker)
 docker run -d --hostname my-rabbit --name rabbitmq \
   -p 5672:5672 -p 15672:15672 rabbitmq:4-management
+```
 
-# Install dependencies
-pip install pika
+If a container named `rabbitmq` already exists, start it instead:
 
-# Terminal 1: start the consumer
+```bash
+docker start rabbitmq
+```
+
+The management UI is available at <http://localhost:15672> (default credentials `guest` / `guest`).
+
+For alternative setups and macOS/Docker-specific help, see the [RabbitMQ installation guide](./install-rabbitmq-macos-docker.md).
+
+> **Note:** Run each example's consumer before its producer, leave the consumer running, and press `Ctrl+C` to stop it. Message bodies are published as strings but printed as Python `bytes`, so received output includes the `b'...'` prefix.
+
+---
+
+## 1-FIRST-RABBITMQ-APP — First producer/consumer app
+
+**Files:** [`producer.py`](1-FIRST-RABBITMQ-APP/producer.py) · [`consumer.py`](1-FIRST-RABBITMQ-APP/consumer.py)
+
+This is the simplest RabbitMQ app: one producer publishes a single message and one consumer receives it.
+
+### How it works
+
+Both scripts declare a durable queue named `letterbox` using the default (unnamed) exchange, which is a direct exchange with no name. A message published to the default exchange with `routing_key='letterbox'` is delivered directly to the queue named `letterbox`.
+
+| Component | Configuration |
+|-----------|---------------|
+| Exchange | Default exchange (direct, no name) |
+| Queue | Durable `letterbox` |
+| Routing key | `letterbox` |
+| Acknowledgement | `auto_ack=True` |
+
+### Producer (`producer.py`)
+
+1. Connects to RabbitMQ at `localhost`.
+2. Declares the durable `letterbox` queue.
+3. Publishes `Hello this is my first message!` to the default exchange with routing key `letterbox`.
+4. Prints the sent message and closes the connection.
+
+### Consumer (`consumer.py`)
+
+1. Connects and declares the same durable `letterbox` queue.
+2. Registers `on_message_received`, which prints the message body.
+3. Consumes with `auto_ack=True` and blocks in `start_consuming()`.
+
+### Run
+
+```bash
+# Terminal 1
 python 1-FIRST-RABBITMQ-APP/consumer.py
 
-# Terminal 2: send a message
+# Terminal 2
 python 1-FIRST-RABBITMQ-APP/producer.py
 ```
+
+Expected consumer output:
+
+```text
+Starting Consuming
+received new message: b'Hello this is my first message!'
+```
+
+---
+
+## 2-COMPETING-CONSUMERS — Competing consumers
+
+**Files:** [`producer.py`](2-COMPETING-CONSUMERS/producer.py) · [`consumer.py`](2-COMPETING-CONSUMERS/consumer.py)
+
+Demonstrates the **competing consumers** pattern: multiple worker consumers share a single queue, and each message is delivered to exactly one consumer (the one that is free to process it).
+
+### How it works
+
+The producer publishes messages in a loop to the durable `letterbox` queue via the default exchange. Each consumer acknowledges a message only after finishing processing it, so RabbitMQ redelivers unacknowledged messages to another available consumer if a worker dies mid-processing.
+
+| Component | Configuration |
+|-----------|---------------|
+| Exchange | Default exchange (direct, no name) |
+| Queue | Durable `letterbox` |
+| Prefetch | `prefetch_count=1` (one unacknowledged message per worker at a time) |
+| Acknowledgement | Manual (`basic_ack` after processing) |
+
+### Producer (`producer.py`)
+
+Publishes `Sending messageId: N` repeatedly with a random 1–4 second pause between messages. Runs until interrupted.
+
+### Consumer (`consumer.py`)
+
+- Declares `letterbox` as durable.
+- Sets `basic_qos(prefetch_count=1)` so it receives one message at a time.
+- Simulates work with a random 1–6 second sleep, then calls `basic_ack` to settle the delivery.
+- Prints the received message and processing time.
+
+### Run
+
+```bash
+# Terminal 1
+python 2-COMPETING-CONSUMERS/consumer.py
+
+# Terminal 2 (optional second worker)
+python 2-COMPETING-CONSUMERS/consumer.py
+
+# Terminal 3
+python 2-COMPETING-CONSUMERS/producer.py
+```
+
+With two workers running, observe that each message is processed by only one of them.
+
+---
+
+## 3-PUB-SUB — Publish/subscribe (fanout exchange)
+
+**Files:** [`producer.py`](3-PUB-SUB/producer.py) · [`firstconsumer.py`](3-PUB-SUB/firstconsumer.py) · [`secondconsumer.py`](3-PUB-SUB/secondconsumer.py)
+
+Demonstrates the **publish/subscribe pattern** using a RabbitMQ **fanout exchange**. A fanout exchange broadcasts every message it receives to **all queues bound to it**, ignoring the routing key.
+
+### Workflow diagram
+
+```mermaid
+flowchart TD
+    P["producer.py"]
+    E["pubsub exchange<br/>fanout"]
+    Q1[("Server-named queue 1<br/>exclusive, temporary")]
+    Q2[("Server-named queue 2<br/>exclusive, temporary")]
+    C1["firstconsumer.py"]
+    C2["secondconsumer.py"]
+
+    P -->|"Publish (routing key ignored)"| E
+    E -->|"Message copy"| Q1
+    E -->|"Message copy"| Q2
+    Q1 -->|"Consume"| C1
+    Q2 -->|"Consume"| C2
+```
+
+### How it works
+
+1. Each consumer declares the `pubsub` fanout exchange, creates its own **server-named, exclusive queue**, and binds that queue to the exchange.
+2. The producer declares the same exchange and publishes a message with an empty routing key.
+3. The exchange ignores the routing key and routes a copy of the message to **every queue bound at that time**.
+4. Because the consumers use separate queues, **both consumers receive a copy** instead of competing for the same message.
+
+Start both consumers before running the producer. Messages published before a queue is bound are not stored for that queue, so this example does not retain messages for offline subscribers.
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `producer.py` | Declares the `pubsub` fanout exchange and publishes one message. |
+| `firstconsumer.py` | Declares the exchange and an exclusive queue, binds the queue, and consumes messages. |
+| `secondconsumer.py` | Runs a second independent subscriber with its own exclusive queue. |
+
+### Run
+
+Run all commands from the **repository root**.
+
+**Terminal 1 — first consumer:**
+
+```bash
+python 3-PUB-SUB/firstconsumer.py
+```
+
+**Terminal 2 — second consumer:**
+
+```bash
+python 3-PUB-SUB/secondconsumer.py
+```
+
+**Terminal 3 — publish:**
+
+```bash
+python 3-PUB-SUB/producer.py
+```
+
+### Expected output
+
+**`producer.py`:**
+
+```text
+ [x] Sent Message 'Hello I want to broadcast this message to all subscribers'
+```
+
+**`firstconsumer.py`:**
+
+```text
+Starting Consuming
+firstconsumer - received new message: b'Hello I want to broadcast this message to all subscribers'
+```
+
+**`secondconsumer.py`:**
+
+```text
+Starting Consuming
+secondconsumer - received new message: b'Hello I want to broadcast this message to all subscribers'
+```
+
+### Key concepts
+
+| Concept | Description |
+|---------|-------------|
+| Fanout exchange | Routes messages to all currently bound queues, ignoring the routing key. |
+| Server-named queue | Passing `queue=''` asks RabbitMQ to generate a unique queue name. |
+| Exclusive queue | Belongs to the declaring connection and is deleted when that connection closes, making it temporary. |
+| Binding | Connects a queue to an exchange so matching messages can be routed to that queue. |
+
+---
+
+## 4-ROUTING — Direct exchange routing
+
+**Files:** [`producer.py`](4-ROUTING/producer.py) · [`analyticsconsumer.py`](4-ROUTING/analyticsconsumer.py) · [`paymentsconsumer.py`](4-ROUTING/paymentsconsumer.py) · [`1-direct-exchange.png`](4-ROUTING/1-direct-exchange.png)
+
+Demonstrates **selective message routing** with a RabbitMQ **direct exchange**. A producer publishes to the `routing` exchange, while analytics and payments consumers use separate queues and binding keys to select which messages they receive.
+
+### High-level architecture
+
+```mermaid
+flowchart LR
+    P["producer.py<br/>publishes one message"]
+    X{"routing exchange<br/>direct"}
+    QA[("Server-named exclusive queue<br/>analytics")]
+    QP[("Server-named exclusive queue<br/>payments")]
+    A["analyticsconsumer.py"]
+    C["paymentsconsumer.py"]
+
+    P -->|"publish: routing_key = both"| X
+    X -->|"matching keys:<br/>analyticsonly or both"| QA
+    X -->|"matching keys:<br/>paymentsonly or both"| QP
+    QA -->|"consume"| A
+    QP -->|"consume"| C
+```
+
+### Original concept sketch
+
+![Direct exchange concept sketch](4-ROUTING/1-direct-exchange.png)
+
+> The supplied sketch explains direct exchanges generally. Its `userpayments`, `userpurchases`, and Shop labels are conceptual examples; the executable code uses `analyticsonly`, `paymentsonly`, and `both`, with Analytics and Payments consumers.
+
+### How direct routing works
+
+A direct exchange compares a message's **routing key** with each queue's **binding key**. It routes a copy to every queue whose binding key is an exact match.
+
+| Message routing key | Analytics queue bindings | Payments queue bindings | Receiving consumer(s) |
+|---------------------|--------------------------|-------------------------|-----------------------|
+| `analyticsonly` | Match | No match | Analytics only |
+| `paymentsonly` | No match | Match | Payments only |
+| `both` (current producer) | Match | Match | Analytics and Payments |
+| Any other value | No match | No match | None; the message is unroutable |
+
+### Run
+
+**Terminal 1 — Analytics:**
+
+```bash
+python 4-ROUTING/analyticsconsumer.py
+```
+
+**Terminal 2 — Payments:**
+
+```bash
+python 4-ROUTING/paymentsconsumer.py
+```
+
+**Terminal 3 — Publish:**
+
+```bash
+python 4-ROUTING/producer.py
+```
+
+With the default `both` routing key, both consumers print the message.
+
+### Try other routing keys
+
+Change the `routing_key` argument in `4-ROUTING/producer.py`:
+
+| Routing key | Expected result |
+|-------------|-----------------|
+| `analyticsonly` | Only Analytics prints the message. |
+| `paymentsonly` | Only Payments prints the message. |
+| `both` | Both consumers print the message. |
+| `unknown` | Neither consumer prints the message. |
+
+---
+
+## 5-TOPICS — Topic exchange
+
+**Files:** [`producer.py`](5-TOPICS/producer.py) · [`analyticsconsumer.py`](5-TOPICS/analyticsconsumer.py) · [`paymentsconsumer.py`](5-TOPICS/paymentsconsumer.py) · [`userconsumer.py`](5-TOPICS/userconsumer.py) · [`2-topic-exchange.png`](5-TOPICS/2-topic-exchange.png) · [`3-topic-exchange-hash.png`](5-TOPICS/3-topic-exchange-hash.png)
+
+A minimal Python example of a RabbitMQ **topic exchange**. One producer publishes two messages, and three independent consumers use wildcard binding keys to receive all, some, or none of those messages.
+
+### Architecture
+
+All scripts connect to RabbitMQ at `localhost` and use the topic exchange `mytopicexchange`.
+
+```mermaid
+flowchart LR
+    P["producer.py"]
+
+    subgraph RabbitMQ["RabbitMQ on localhost"]
+        X{"mytopicexchange<br/>type: topic"}
+        QU[("Server-named exclusive queue<br/>binding: user.#")]
+        QP[("Server-named exclusive queue<br/>binding: #.payments")]
+        QA[("Server-named exclusive queue<br/>binding: *.europe.*")]
+    end
+
+    U["userconsumer.py<br/>User consumer"]
+    Pay["paymentsconsumer.py<br/>Payments consumer"]
+    A["analyticsconsumer.py<br/>Analytics consumer"]
+
+    P -->|"user.europe.payments<br/>A european user paid for something"| X
+    P -->|"business.europe.order<br/>A european business ordered goods"| X
+
+    X -->|"matches user.#"| QU
+    X -->|"matches #.payments"| QP
+    X -->|"matches *.europe.*"| QA
+
+    QU -->|"user.europe.payments"| U
+    QP -->|"user.europe.payments"| Pay
+    QA -->|"user.europe.payments<br/>business.europe.order"| A
+```
+
+### Topic routing rules
+
+Routing keys and binding keys are sequences of words separated by dots, such as `user.europe.payments`.
+
+| Pattern | Meaning | Example |
+|---------|---------|---------|
+| `*` | Matches **exactly one** word at that position. | `*.europe.*` matches `business.europe.order`, but not `europe.order`. |
+| `#` | Matches **zero or more** words. | `#.payments` matches `payments`, `user.payments`, and `user.europe.payments`. |
+| No wildcard | Matches that literal word. | `user.#` requires the first word to be `user`. |
+
+| Consumer | Binding key | Selection rule |
+|----------|-------------|----------------|
+| Analytics | `*.europe.*` | Exactly three words; the second word must be `europe`. |
+| Payments | `#.payments` | The final word must be `payments`; any number of words may precede it. |
+| User | `user.#` | The first word must be `user`; any number of words may follow it. |
+
+| Published routing key | `user.#` | `#.payments` | `*.europe.*` | Final delivery |
+|-----------------------|:--------:|:------------:|:------------:|----------------|
+| `user.europe.payments` | Match | Match | Match | User, Payments, and Analytics each receive a copy. |
+| `business.europe.order` | No match | No match | Match | Only Analytics receives the message. |
+
+### Run
+
+Start all consumers **before** running the producer (four terminals):
+
+```bash
+# Terminal 1 — Analytics
+python 5-TOPICS/analyticsconsumer.py
+
+# Terminal 2 — Payments
+python 5-TOPICS/paymentsconsumer.py
+
+# Terminal 3 — User
+python 5-TOPICS/userconsumer.py
+
+# Terminal 4 — Producer
+python 5-TOPICS/producer.py
+```
+
+### Expected consumer output
+
+**Analytics:**
+
+```text
+Analytics Starting Consuming
+Analytics - received new message: b'A european user paid for something'
+Analytics - received new message: b'A european business ordered goods'
+```
+
+**Payments:**
+
+```text
+Payments Starting Consuming
+Payments - received new message: b'A european user paid for something'
+```
+
+**User:**
+
+```text
+User Starting Consuming
+User - received new message: b'A european user paid for something'
+```
+
+---
+
+## 6-REQUEST-REPLY — Request/reply pattern
+
+**Files:** [`server.py`](6-REQUEST-REPLY/server.py) · [`client.py`](6-REQUEST-REPLY/client.py)
+
+Demonstrates the **request/reply (RPC)** pattern using RabbitMQ's default exchange together with `reply_to` and `correlation_id` message properties.
+
+### How it works
+
+The client publishes a request to the `request-queue` with a unique `correlation_id` and a `reply_to` address pointing at a temporary, exclusive callback queue. The server consumes from `request-queue`, processes the request, and publishes the reply back to the `reply_to` queue. The client matches replies to requests using the `correlation_id`.
+
+| Component | Configuration |
+|-----------|---------------|
+| Exchange | Default exchange (direct, no name) |
+| Request queue | Durable `request-queue` |
+| Reply queue | Temporary, exclusive, server-named |
+| Client properties | `reply_to` + `correlation_id` |
+| Acknowledgement | `auto_ack=True` |
+
+### Server (`server.py`)
+
+1. Declares the durable `request-queue`.
+2. Consumes requests with `auto_ack=True`.
+3. On each request, prints the `correlation_id` and publishes a reply (`Hey its your reply to <id>`) to the `reply_to` queue named in the request's properties.
+
+### Client (`client.py`)
+
+1. Declares a temporary exclusive callback queue and starts consuming replies from it.
+2. Declares the durable `request-queue`.
+3. Publishes `Can I request a reply?` to `request-queue` with `reply_to` set to the callback queue and a unique `correlation_id` (UUID).
+4. Prints each received reply.
+
+### Run
+
+```bash
+# Terminal 1
+python 6-REQUEST-REPLY/server.py
+
+# Terminal 2
+python 6-REQUEST-REPLY/client.py
+```
+
+Expected client output:
+
+```text
+Sending Request: <uuid>
+Starting Client
+reply recieved: b'Hey its your reply to <uuid>'
+```
+
+Expected server output:
+
+```text
+Starting Server
+Received Request: <uuid>
+```
+
+---
+
+## 7-OTHER-EXCHANGES — Headers, exchange-to-exchange, consistent-hash
+
+**Files:** [`Headers-Exchange/`](7-OTHER-EXCHANGES/Headers-Exchange/) · [`Exchange-Exchange/`](7-OTHER-EXCHANGES/Exchange-Exchange/) · [`Consistant-Hashing-Exchange/`](7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/)
+
+Three small Pika examples demonstrating headers-based routing, exchange-to-exchange routing, and consistent hashing. All scripts connect to RabbitMQ at `localhost`.
+
+> The first two examples share the durable queue name `letterbox`, so run them one at a time to avoid competing consumers or stale bindings affecting the demo.
+
+### 1. Headers exchange
+
+**Files:** [`producer.py`](7-OTHER-EXCHANGES/Headers-Exchange/producer.py) · [`consumer.py`](7-OTHER-EXCHANGES/Headers-Exchange/consumer.py)
+
+![Headers exchange concept](7-OTHER-EXCHANGES/1-The-Header-Exchange.png)
+
+A **headers exchange** routes using message headers rather than the routing key.
+
+| Component | Code configuration |
+|-----------|--------------------|
+| Exchange | `headersexchange`, type `headers` |
+| Queue | Durable `letterbox` |
+| Binding | `x-match: any`, `name: brian`, `age: 21` |
+| Publication | Header `name: brian`; empty routing key |
+
+**Workflow**
+
+1. The consumer declares the exchange and queue, adds the binding, and starts consuming.
+2. The producer declares the same exchange and publishes one message with the `name` header.
+3. Because `x-match` is `any`, only one binding header must match. `name: brian` matches, so the message reaches `letterbox` even though the publication has no `age` header.
+4. The consumer prints the message body as bytes.
+
+```bash
+# Terminal 1
+python 7-OTHER-EXCHANGES/Headers-Exchange/consumer.py
+
+# Terminal 2
+python 7-OTHER-EXCHANGES/Headers-Exchange/producer.py
+```
+
+Expected consumer output:
+
+```text
+Starting Consuming
+received new message: b'This message will be sent with headers'
+```
+
+### 2. Exchange-to-exchange routing
+
+**Files:** [`producer.py`](7-OTHER-EXCHANGES/Exchange-Exchange/producer.py) · [`consumer.py`](7-OTHER-EXCHANGES/Exchange-Exchange/consumer.py)
+
+![Exchange-to-exchange routing concept](7-OTHER-EXCHANGES/1-Exchange-To-Exchange-Routing.png)
+
+An exchange can be bound to another exchange, allowing routing logic to be composed into multiple stages.
+
+```text
+producer.py → firstexchange (direct) → secondexchange (fanout)
+            → letterbox queue → consumer.py
+```
+
+**Workflow**
+
+1. The consumer declares `secondexchange` as `fanout`, declares durable queue `letterbox`, and binds the queue to it.
+2. The producer declares `firstexchange` as `direct` and `secondexchange` as `fanout`, then binds `secondexchange` (destination) to `firstexchange` (source).
+3. It publishes with an empty routing key to `firstexchange`. The empty-key exchange binding forwards the message to `secondexchange`.
+4. The fanout exchange copies the message to every queue bound to it—in this code, `letterbox`—and the consumer prints it.
+
+```bash
+# Terminal 1
+python 7-OTHER-EXCHANGES/Exchange-Exchange/consumer.py
+
+# Terminal 2
+python 7-OTHER-EXCHANGES/Exchange-Exchange/producer.py
+```
+
+Expected consumer output:
+
+```text
+Starting Consuming
+received new message: b'This message has gone through multiple exchanges'
+```
+
+### 3. Consistent hashing exchange
+
+**Files:** [`producer.py`](7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/producer.py) · [`consumer.py`](7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/consumer.py) · [`SetUp.md`](7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/SetUp.md)
+
+![Consistent hashing exchange concept](7-OTHER-EXCHANGES/1-The-Consistent-Hashing.png)
+
+The `x-consistent-hash` exchange hashes each message's routing key and selects a bound queue. It is useful for distributing related messages consistently across queues.
+
+Enable the RabbitMQ plugin once inside the container:
+
+```bash
+docker exec rabbitmq rabbitmq-plugins enable rabbitmq_consistent_hash_exchange
+```
+
+| Component | Code configuration |
+|-----------|--------------------|
+| Exchange | `samplehashing`, type `x-consistent-hash` |
+| Queues and weights | `letterbox1`: binding key `1`; `letterbox2`: binding key `4` |
+| Publication | Routing key `hash me!` |
+
+**Workflow**
+
+1. The consumer declares the exchange and two durable queues, then binds them with weights `1` and `4`.
+2. The producer declares the same exchange and publishes one message.
+3. RabbitMQ hashes `hash me!` and routes the publication to **one** queue, not both. With unchanged bindings, repeatedly publishing the same key selects the same queue.
+4. Across many evenly distributed keys, the `1:4` weights give `letterbox2` approximately four times as many messages as `letterbox1` (about 80% versus 20%).
+
+```bash
+# Terminal 1
+python 7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/consumer.py
+
+# Terminal 2
+python 7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/producer.py
+```
+
+Exactly one of these consumer lines appears for each publication:
+
+```text
+queue 1 received new message: b'Hello hash the routing key and pass me on please!'
+queue 2 received new message: b'Hello hash the routing key and pass me on please!'
+```
+
+---
+
+## 8-Exchange-Options — Alternate, dead-letter, manual ack
+
+**Files:** [`Alternate-Exchange/`](8-Exchange-Options/Alternate-Exchange/) · [`DeadLetter-Exchange/`](8-Exchange-Options/DeadLetter-Exchange/) · [`Accept-Reject-Messages/`](8-Exchange-Options/Accept-Reject-Messages/) · [`1-Alternate-Exchange.png`](8-Exchange-Options/1-Alternate-Exchange.png) · [`2-DL-Exchange.png`](8-Exchange-Options/2-DL-Exchange.png)
+
+Three Pika examples demonstrating different ways to handle message delivery: an **alternate exchange** for unroutable publications, a **dead-letter exchange** for expired messages, and **consumer acknowledgements/rejection** for explicit delivery settlement.
+
+### Common setup
+
+RabbitMQ must be available at `localhost:5672`, and Pika must be installed. Run all commands from the **repository root**. Start the consumer before its producer, leave the consumer running, and press `Ctrl+C` to stop it.
+
+> **Run the examples independently.** The alternate- and dead-letter examples reuse `mainexchange` and `mainexchangequeue` with incompatible declaration arguments. RabbitMQ does not allow an existing resource to be redeclared with different properties. Use a fresh broker/virtual host, or remove the old demo exchange and queues through the management UI before switching examples.
+
+### 1. Alternate Exchange
+
+**Files:** [`producer.py`](8-Exchange-Options/Alternate-Exchange/producer.py) · [`consumer.py`](8-Exchange-Options/Alternate-Exchange/consumer.py)
+
+An **alternate exchange** receives a publication only when the original exchange cannot route it to any queue. It is a routing fallback, not a second copy of every successful delivery.
+
+| Component | Configuration |
+|-----------|---------------|
+| Main exchange | `mainexchange`, type `direct`, with `alternate-exchange: altexchange` |
+| Main queue | Durable `mainexchangequeue`, bound with key `test` |
+| Alternate exchange | `altexchange`, type `fanout` |
+| Alternate queue | Durable `altexchangequeue`, bound to `altexchange` |
+| Default publication | Body `Hello this is my first message`, routing key `test` |
+
+```mermaid
+flowchart LR
+    P["producer.py<br/>publish one message<br/>routing key: test"]
+
+    subgraph BROKER["RabbitMQ on localhost"]
+        direction LR
+        MX["mainexchange<br/>direct<br/>alternate = altexchange"]
+        MQ["mainexchangequeue<br/>durable; binding: test"]
+        AX["altexchange<br/>fanout"]
+        AQ["altexchangequeue<br/>durable"]
+
+        MX -->|"key test matches"| MQ
+        MX -.->|"no main binding matches"| AX
+        AX -->|"fanout"| AQ
+    end
+
+    MC["Main callback<br/>consumer.py"]
+    AC["Alternate callback<br/>consumer.py"]
+
+    P -->|"basic_publish"| MX
+    MQ -->|"default delivery"| MC
+    AQ -->|"fallback delivery"| AC
+```
+
+**Run and observe**
+
+```bash
+# Terminal 1
+python 8-Exchange-Options/Alternate-Exchange/consumer.py
+
+# Terminal 2
+python 8-Exchange-Options/Alternate-Exchange/producer.py
+```
+
+Default consumer output:
+
+```text
+Starting Consuming
+Main - received new message: b'Hello this is my first message'
+```
+
+To exercise the fallback, change the producer's routing key to `unknown`. The direct exchange cannot route it, so RabbitMQ forwards it to `altexchange`, whose callback prints:
+
+```text
+Alt - received new message: b'Hello this is my first message'
+```
+
+### 2. Dead-Letter Exchange (TTL Expiry)
+
+**Files:** [`producer.py`](8-Exchange-Options/DeadLetter-Exchange/producer.py) · [`consumer.py`](8-Exchange-Options/DeadLetter-Exchange/consumer.py)
+
+A **dead-letter exchange (DLX)** is a normal exchange to which RabbitMQ republishes dead-lettered messages. This code demonstrates queue-level TTL expiry only.
+
+| Component | Configuration |
+|-----------|---------------|
+| Main exchange | `mainexchange`, type `direct` |
+| Source queue | Durable `mainexchangequeue`, bound with key `test` |
+| Source-queue arguments | `x-message-ttl: 1000` ms and `x-dead-letter-exchange: dlx` |
+| Dead-letter exchange | `dlx`, type `fanout` |
+| Dead-letter queue | Durable `deadletterqueue`, bound to `dlx` |
+| Publication | Body `This message might expire`, routing key `test` |
+
+```mermaid
+flowchart LR
+    P["producer.py<br/>publish one message<br/>routing key: test"]
+
+    subgraph BROKER["RabbitMQ on localhost"]
+        direction LR
+        MX["mainexchange<br/>direct"]
+        MQ["mainexchangequeue<br/>durable; binding: test<br/>TTL: 1000 ms<br/>DLX: dlx"]
+        DX["dlx<br/>fanout"]
+        DQ["deadletterqueue<br/>durable"]
+
+        MX -->|"key test matches"| MQ
+        MQ -->|"TTL expires<br/>original key retained"| DX
+        DX -->|"fanout"| DQ
+    end
+
+    C["Dead-letter callback<br/>consumer.py"]
+    ACK["basic_ack<br/>single delivery"]
+
+    P -->|"basic_publish"| MX
+    DQ -->|"dead-letter delivery"| C
+    C --> ACK
+```
+
+**Run and observe**
+
+```bash
+# Terminal 1
+python 8-Exchange-Options/DeadLetter-Exchange/consumer.py
+
+# Terminal 2
+python 8-Exchange-Options/DeadLetter-Exchange/producer.py
+```
+
+After the TTL has elapsed:
+
+```text
+Starting Consuming
+Dead letter - received new message: b'This message might expire'
+```
+
+### 3. Accept, Acknowledge, and Reject Messages
+
+**Files:** [`producer.py`](8-Exchange-Options/Accept-Reject-Messages/producer.py) · [`consumer.py`](8-Exchange-Options/Accept-Reject-Messages/consumer.py)
+
+With manual acknowledgements, RabbitMQ waits for the consumer to settle each delivery. A positive acknowledgement (`basic_ack`) confirms successful processing; `basic_nack` or `basic_reject` can reject one or more deliveries.
+
+| Component | Configuration |
+|-----------|---------------|
+| Exchange | `acceptrejectexchange`, type `fanout` |
+| Queue | Durable `letterbox`, bound with `samplekey` |
+| Publication loop | Publishes `Lets send this`, waits for `input()` before the next message |
+| Settlement | Manual (`auto_ack=False`); active code attempts cumulative `basic_ack` every fifth delivery |
+
+**Run**
+
+```bash
+# Terminal 1
+python 8-Exchange-Options/Accept-Reject-Messages/consumer.py
+
+# Terminal 2
+python 8-Exchange-Options/Accept-Reject-Messages/producer.py
+```
+
+> **Known issue in the supplied code:** the active `basic_ack` call passes `requeue=False`, but Pika's `basic_ack` accepts only `delivery_tag` and `multiple`. On the fifth delivery Pika raises `TypeError: ... got an unexpected keyword argument 'requeue'`. Remove the unsupported `requeue=False` argument (`ch.basic_ack(delivery_tag=method.delivery_tag, multiple=True)`) to achieve the intended cumulative acknowledgement.
+
+---
+
+## Diagrams index
+
+| # | Diagram | Location |
+|---|---------|----------|
+| 4 | Direct exchange concept sketch | [`4-ROUTING/1-direct-exchange.png`](4-ROUTING/1-direct-exchange.png) |
+| 5 | Topic exchange | [`5-TOPICS/2-topic-exchange.png`](5-TOPICS/2-topic-exchange.png) |
+| 5 | Topic exchange hash | [`5-TOPICS/3-topic-exchange-hash.png`](5-TOPICS/3-topic-exchange-hash.png) |
+| 7 | Headers exchange concept | [`7-OTHER-EXCHANGES/1-The-Header-Exchange.png`](7-OTHER-EXCHANGES/1-The-Header-Exchange.png) |
+| 7 | Exchange-to-exchange routing | [`7-OTHER-EXCHANGES/1-Exchange-To-Exchange-Routing.png`](7-OTHER-EXCHANGES/1-Exchange-To-Exchange-Routing.png) |
+| 7 | Consistent hashing concept | [`7-OTHER-EXCHANGES/1-The-Consistent-Hashing.png`](7-OTHER-EXCHANGES/1-The-Consistent-Hashing.png) |
+| 8 | Alternate exchange | [`8-Exchange-Options/1-Alternate-Exchange.png`](8-Exchange-Options/1-Alternate-Exchange.png) |
+| 8 | Dead-letter exchange | [`8-Exchange-Options/2-DL-Exchange.png`](8-Exchange-Options/2-DL-Exchange.png) |
+
+Mermaid flowcharts are embedded inline throughout this document (sections 3, 4, 5, and 8).
+
+---
+
+## License / notes
+
+All examples are intended for local learning and routing demonstrations, not production reliability. They use `auto_ack=True` by default (except where noted), non-persistent messages, no publisher confirms, and temporary/exclusive queues that disappear when their consumer disconnects.
