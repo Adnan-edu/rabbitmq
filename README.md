@@ -27,6 +27,7 @@ A hands-on RabbitMQ learning project with eight progressive examples, from a fir
 - [6-REQUEST-REPLY — Request/reply pattern](#6-request-reply-requestreply-pattern)
 - [7-OTHER-EXCHANGES — Headers, exchange-to-exchange, consistent-hash](#7-other-exchanges)
 - [8-Exchange-Options — Alternate, dead-letter, manual ack](#8-exchange-options)
+- [Commands reference](#commands-reference)
 - [Diagrams index](#diagrams-index)
 
 ---
@@ -789,6 +790,304 @@ python 8-Exchange-Options/Accept-Reject-Messages/producer.py
 | 8 | Dead-letter exchange | [`8-Exchange-Options/2-DL-Exchange.png`](8-Exchange-Options/2-DL-Exchange.png) |
 
 Mermaid flowcharts are embedded inline throughout this document (sections 3, 4, 5, and 8).
+
+---
+
+## Commands reference
+
+This section consolidates every command needed to run the examples across all 8 chapters, from starting RabbitMQ to executing each producer/consumer pair. Run all commands from the **repository root** unless noted otherwise.
+
+### Start RabbitMQ with Docker
+
+In order to run any of the examples, a RabbitMQ broker must be reachable at `localhost:5672`. The quickest way is to start the official RabbitMQ management image with Docker. The container exposes the AMQP port `5672` for the clients and the management UI port `15672` for inspecting exchanges, queues, and bindings.
+
+```bash
+docker run -d --hostname my-rabbit --name rabbitmq \
+  -p 5672:5672 -p 15672:15672 rabbitmq:4-management
+```
+
+If a container named `rabbitmq` already exists but is stopped, start it again instead of creating a new one:
+
+```bash
+docker start rabbitmq
+```
+
+The management UI is then available at <http://localhost:15672> using the default credentials `guest` / `guest`.
+
+### Install the Python client
+
+All examples use Pika, the RabbitMQ Python client. Install it into the Python environment used by the `python` commands below:
+
+```bash
+python -m pip install pika
+```
+
+### Chapter 1 — First producer/consumer app
+
+Directory: `1-FIRST-RABBITMQ-APP/`
+
+This is the simplest example: one producer publishes a single message to the durable `letterbox` queue via the default (unnamed) exchange, and one consumer receives it.
+
+Start the consumer first so the queue exists before the message is published:
+
+```bash
+# Terminal 1 — start the consumer
+python 1-FIRST-RABBITMQ-APP/consumer.py
+```
+
+Then publish the message from a second terminal:
+
+```bash
+# Terminal 2 — send one message
+python 1-FIRST-RABBITMQ-APP/producer.py
+```
+
+### Chapter 2 — Competing consumers
+
+Directory: `2-COMPETING-CONSUMERS/`
+
+This example demonstrates the competing-consumers pattern: multiple workers share one durable queue, and each message is processed by exactly one consumer. The producer publishes messages in a loop until interrupted.
+
+Start one or more consumers (each runs until you press `Ctrl+C`):
+
+```bash
+# Terminal 1 — first worker
+python 2-COMPETING-CONSUMERS/consumer.py
+
+# Terminal 2 — optional second worker
+python 2-COMPETING-CONSUMERS/consumer.py
+```
+
+Then run the producer to stream messages:
+
+```bash
+# Terminal 3 — publish messages continuously
+python 2-COMPETING-CONSUMERS/producer.py
+```
+
+With two workers running, observe that each message is processed by only one of them.
+
+### Chapter 3 — Publish/subscribe (fanout exchange)
+
+Directory: `3-PUB-SUB/`
+
+This example broadcasts one message to every bound queue using a fanout exchange. Both consumers must be running before the producer publishes, because messages published before a queue is bound are not stored for offline subscribers.
+
+Start both consumers in separate terminals:
+
+```bash
+# Terminal 1 — first subscriber
+python 3-PUB-SUB/firstconsumer.py
+
+# Terminal 2 — second subscriber
+python 3-PUB-SUB/secondconsumer.py
+```
+
+Then publish one broadcast message:
+
+```bash
+# Terminal 3 — publish once
+python 3-PUB-SUB/producer.py
+```
+
+Run the producer again whenever you want to broadcast another message. Press `Ctrl+C` in each consumer terminal to stop consuming.
+
+### Chapter 4 — Direct exchange routing
+
+Directory: `4-ROUTING/`
+
+This example routes messages selectively using a direct exchange with exact routing-key / binding-key matches. Start both consumers before publishing so both can receive messages bound with the `both` routing key.
+
+Start the Analytics consumer:
+
+```bash
+# Terminal 1 — analytics consumer
+python 4-ROUTING/analyticsconsumer.py
+```
+
+Start the Payments consumer:
+
+```bash
+# Terminal 2 — payments consumer
+python 4-ROUTING/paymentsconsumer.py
+```
+
+Then publish one message (default routing key `both`):
+
+```bash
+# Terminal 3 — publish
+python 4-ROUTING/producer.py
+```
+
+To experiment with selective delivery, edit `routing_key` in `4-ROUTING/producer.py` (for example to `analyticsonly`, `paymentsonly`, or `unknown`), save the file, and run the producer again while the consumers remain running.
+
+### Chapter 5 — Topic exchange
+
+Directory: `5-TOPICS/`
+
+This example demonstrates pattern-based routing with the `*` (one word) and `#` (zero or more words) wildcards. Start all three consumers before running the producer.
+
+Start all consumers (four terminals total):
+
+```bash
+# Terminal 1 — Analytics (binding: *.europe.*)
+python 5-TOPICS/analyticsconsumer.py
+
+# Terminal 2 — Payments (binding: #.payments)
+python 5-TOPICS/paymentsconsumer.py
+
+# Terminal 3 — User (binding: user.#)
+python 5-TOPICS/userconsumer.py
+```
+
+Then run the producer, which publishes two messages:
+
+```bash
+# Terminal 4 — producer
+python 5-TOPICS/producer.py
+```
+
+The producer prints both sent messages and exits; the consumers continue running until you press `Ctrl+C`.
+
+### Chapter 6 — Request/reply pattern
+
+Directory: `6-REQUEST-REPLY/`
+
+This example demonstrates RPC-style request/reply using the default exchange, a durable request queue, and a temporary exclusive callback queue with `reply_to` and `correlation_id` properties.
+
+Start the server first:
+
+```bash
+# Terminal 1 — server
+python 6-REQUEST-REPLY/server.py
+```
+
+Then run the client, which sends one request and waits for the reply:
+
+```bash
+# Terminal 2 — client
+python 6-REQUEST-REPLY/client.py
+```
+
+### Chapter 7 — Other exchange patterns
+
+Directory: `7-OTHER-EXCHANGES/`
+
+This chapter contains three independent examples: headers exchange, exchange-to-exchange routing, and consistent hashing. Run each pair one at a time, because the first two share the durable queue name `letterbox`.
+
+#### 7.1 Headers exchange
+
+Start the consumer:
+
+```bash
+# Terminal 1
+python 7-OTHER-EXCHANGES/Headers-Exchange/consumer.py
+```
+
+Then publish:
+
+```bash
+# Terminal 2
+python 7-OTHER-EXCHANGES/Headers-Exchange/producer.py
+```
+
+#### 7.2 Exchange-to-exchange routing
+
+Start the consumer:
+
+```bash
+# Terminal 1
+python 7-OTHER-EXCHANGES/Exchange-Exchange/consumer.py
+```
+
+Then publish:
+
+```bash
+# Terminal 2
+python 7-OTHER-EXCHANGES/Exchange-Exchange/producer.py
+```
+
+#### 7.3 Consistent hashing exchange
+
+This example requires the `rabbitmq_consistent_hash_exchange` plugin to be enabled inside the RabbitMQ container. Enable it once:
+
+```bash
+docker exec rabbitmq rabbitmq-plugins enable rabbitmq_consistent_hash_exchange
+```
+
+Then start the consumer:
+
+```bash
+# Terminal 1
+python 7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/consumer.py
+```
+
+And publish:
+
+```bash
+# Terminal 2
+python 7-OTHER-EXCHANGES/Consistant-Hashing-Exchange/producer.py
+```
+
+### Chapter 8 — Exchange options
+
+Directory: `8-Exchange-Options/`
+
+This chapter contains three independent examples: alternate exchange, dead-letter exchange, and manual acknowledgement/rejection. The alternate- and dead-letter examples reuse `mainexchange` and `mainexchangequeue` with incompatible declaration arguments, so run them against a fresh broker (or delete the old demo resources through the management UI) before switching examples.
+
+#### 8.1 Alternate exchange
+
+Start the consumer:
+
+```bash
+# Terminal 1
+python 8-Exchange-Options/Alternate-Exchange/consumer.py
+```
+
+Then publish with the default routing key `test`:
+
+```bash
+# Terminal 2
+python 8-Exchange-Options/Alternate-Exchange/producer.py
+```
+
+To exercise the fallback path, temporarily change the producer's routing key to `unknown` and run the producer again.
+
+#### 8.2 Dead-letter exchange (TTL expiry)
+
+Start the consumer:
+
+```bash
+# Terminal 1
+python 8-Exchange-Options/DeadLetter-Exchange/consumer.py
+```
+
+Then publish one message:
+
+```bash
+# Terminal 2
+python 8-Exchange-Options/DeadLetter-Exchange/producer.py
+```
+
+Wait for the message's 1000 ms queue TTL to expire; the dead-letter callback will then print the message.
+
+#### 8.3 Accept, acknowledge, and reject messages
+
+Start the consumer:
+
+```bash
+# Terminal 1
+python 8-Exchange-Options/Accept-Reject-Messages/consumer.py
+```
+
+Then run the producer, which publishes one message per iteration and waits for you to press Enter before the next:
+
+```bash
+# Terminal 2 — publishes in a loop, press Enter between messages
+python 8-Exchange-Options/Accept-Reject-Messages/producer.py
+```
+
+Press `Ctrl+C` in each consumer terminal to stop consuming when finished.
 
 ---
 
