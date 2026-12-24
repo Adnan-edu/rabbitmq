@@ -1,0 +1,10 @@
+# Runtime
+celery==5.7.0
+redis==8.2.0
+flower==2.2.0
+cryptography==50.0.2
+pika==1.4.4
+
+# Test tooling (aligned with the project venv; see PLANS.md risk R11)
+pytest==9.2.0
+pytest-timeout==2.4.0

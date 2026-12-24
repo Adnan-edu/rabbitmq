@@ -1,0 +1,31 @@
+[project]
+name = "celery-app"
+version = "0.1.0"
+description = "Celery tasks backed by RabbitMQ"
+requires-python = ">=3.13"
+dependencies = [
+    "celery==5.7.0",
+    "redis==8.2.0",
+    "flower==2.2.0",
+    "cryptography==50.0.2",
+    "pika==1.4.4",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["celery_app*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+markers = [
+    "unit: pure-logic tests; no broker, no Redis, no worker",
+    "integration: tests that need a live broker or Redis backend",
+    "e2e: end-to-end tests that require a running RabbitMQ broker and Celery worker",
+    "slow: time-based tests (Beat firing, time limits) excluded from the default run",
+]
+testpaths = ["tests"]
+addopts = "-m 'not slow'"

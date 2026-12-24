@@ -1,0 +1,38 @@
+# RabbitMQ configuration with mutual TLS (chapter 5.10).
+#
+# This file is a template: copy it next to your compose file and mount it at
+# /etc/rabbitmq/rabbitmq.conf. Plaintext on 5672 stays enabled so chapters 1-8
+# keep working; TLS is the opt-in path.
+#
+# Generate the certificates with ./scripts/gen_certs.sh (self-signed, demo only:
+# a real deployment uses your organisation's CA).
+
+# --- Plaintext listener (chapters 1-8) -------------------------------------
+listeners.tcp.default = 5672
+
+# --- TLS listener (Celery with CELERY_TLS=1) -------------------------------
+listeners.ssl.default = 5671
+
+ssl_options.cacertfile = /etc/rabbitmq/certs/ca.pem
+ssl_options.certfile   = /etc/rabbitmq/certs/server.pem
+ssl_options.keyfile    = /etc/rabbitmq/certs/server-key.pem
+
+# Reject clients that cannot verify us, and require a client certificate
+# (mutual TLS). Set fail_if_no_peer_cert = false only if you know why.
+ssl_options.verify               = verify_peer
+ssl_options.fail_if_no_peer_cert = true
+ssl_options.depth                = 2
+ssl_options.versions.1           = tlsv1.2
+ssl_options.versions.2           = tlsv1.3
+
+# --- Management UI ---------------------------------------------------------
+management.tcp.port = 15672
+
+# --- Hardening / observability --------------------------------------------
+# Log level (errata E6: the chapter's CELERYD_LOG_LEVEL is a Celery setting).
+log.console.level = info
+
+# Events let you see auth/connection churn; RabbitMQ has no general-purpose
+# audit-log plugin (errata E14), so broker logs + this exchange + structured
+# worker logs are the audit trail.
+# rabbitmq_event_exchange
