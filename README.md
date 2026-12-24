@@ -1,6 +1,10 @@
-# RabbitMQ Learning Project — All Examples (1–8)
+<p align="center">
+  <img src="rabbitmq-logo.gif" alt="RabbitMQ">
+</p>
 
-A hands-on RabbitMQ learning project with eight progressive examples, from a first producer/consumer app through exchange types, routing patterns, request/reply, and advanced exchange options. Every example uses the [Pika](https://pika.readthedocs.io/) Python client and connects to RabbitMQ at `localhost:5672`.
+# RabbitMQ Project — examples 1–9
+
+A hands-on RabbitMQ learning project with nine progressive examples, from a first producer/consumer app through exchange types, routing patterns, request/reply, advanced exchange options, and finally a full **Celery + RabbitMQ** pipeline. Examples 1–8 use the [Pika](https://pika.readthedocs.io/) Python client and connect to RabbitMQ at `localhost:5672`; example 9 uses Celery with RabbitMQ as the broker and Redis as the result backend. Examples 1–8 adapt the companion code of the **jumpstartCS** RabbitMQ video tutorial series, and example 9 implements Chapter 5 of Walter Oliveira's book *Python with RabbitMQ* — see [Sources](#sources) below.
 
 ## High-Level Overview
 
@@ -14,21 +18,79 @@ A hands-on RabbitMQ learning project with eight progressive examples, from a fir
 | 6 | `6-REQUEST-REPLY/` | Default exchange + `reply_to` | Request/reply (RPC) pattern using correlation IDs and a temporary callback queue. |
 | 7 | `7-OTHER-EXCHANGES/` | Headers, exchange-to-exchange, consistent-hash | Headers-based routing, composing exchanges, and consistent-hash distribution. |
 | 8 | `8-Exchange-Options/` | Alternate, dead-letter, manual ack | Alternate exchange fallback, dead-letter exchange on TTL expiry, and manual acknowledgement/rejection. |
+| 9 | `9-Celery-with-RabbitMQ/` | Celery + RabbitMQ + Redis | Task queues end to end: routing/priority lanes, retries + dead-lettering, results API, worker distribution, Beat, security. |
+
+### Chapter 9 — Celery in one paragraph
+
+[`9-Celery-with-RabbitMQ/`](9-Celery-with-RabbitMQ/README.md) is the largest
+example and the only one with a test suite. RabbitMQ carries the work (routing
+keys, priority lanes, dead-lettering) and Redis carries the state (results,
+idempotency keys). A single command brings the whole stack up:
+
+```bash
+cd 9-Celery-with-RabbitMQ
+docker compose up -d                  # rabbitmq + redis
+./scripts/run_e2e.sh --tier full      # lanes, Beat, pytest, teardown
+```
+
+Its architecture, lane table, chapter-5 → code map, errata and troubleshooting
+live in [`9-Celery-with-RabbitMQ/README.md`](9-Celery-with-RabbitMQ/README.md);
+the test-first implementation plan is
+[`9-Celery-with-RabbitMQ/PLANS.md`](9-Celery-with-RabbitMQ/PLANS.md).
+
+Beyond the book chapter itself, the example adds queue monitoring and
+structured logging, retries/dead-lettering, Beat scheduling, and security
+hardening; each area is traced back to a numbered phase and verification gate
+in [`9-Celery-with-RabbitMQ/PLANS.md`](9-Celery-with-RabbitMQ/PLANS.md).
+
+---
+
+## Sources
+
+Two primary sources feed this repository:
+
+- 📖 **Book** — Walter Oliveira, *Python with RabbitMQ: Scalable messaging
+  with Python* (2025). Module 9 implements the book's **Chapter 5 — "Managing
+  Asynchronous Tasks with Celery"** (PDF pp. 400–519); a converted Markdown
+  copy ships inside the chapter at
+  [`Chapter 5 - Managing Asynchronous Tasks with Celery.md`](<9-Celery-with-RabbitMQ/Chapter 5 - Managing Asynchronous Tasks with Celery.md>).
+  Several chapter snippets are outdated or incorrect for current Celery and
+  RabbitMQ versions, so verified corrections are tracked in the [chapter errata
+  table](9-Celery-with-RabbitMQ/README.md#chapter-errata-applied-here) and the
+  audit ledger [`PLANS.md`](9-Celery-with-RabbitMQ/PLANS.md).
+- ▶️ **Video series (modules 1–8)** — the Pika-based examples follow the
+  **jumpstartCS** RabbitMQ tutorial series by Brian Delaney
+  ([youtube.com/@jumpstartcs](https://www.youtube.com/@jumpstartcs)). The
+  accompanying code for that series lives in
+  [delaneybrian/jumpstartCS-rabbitmq-python](https://github.com/delaneybrian/jumpstartCS-rabbitmq-python),
+  whose module folders (`1-First-RabbitMQ-App` … `8-Exchange-Options`) map
+  one-to-one onto directories 1–8 of this repository. Those examples are
+  adapted here with expanded documentation and expected outputs; module 9
+  (Celery) goes beyond the video series and is driven by the book chapter
+  instead.
+
+---
 
 ## Table of Contents
 
+- [High-Level Overview](#high-level-overview)
+  - [Chapter 9 — Celery in one paragraph](#chapter-9--celery-in-one-paragraph)
+- [Sources](#sources)
 - [Prerequisites](#prerequisites)
 - [Common setup — run RabbitMQ](#common-setup--run-rabbitmq)
-- [1-FIRST-RABBITMQ-APP — First producer/consumer app](#1-first-rabbitmq-app)
-- [2-COMPETING-CONSUMERS — Competing consumers](#2-competing-consumers)
-- [3-PUB-SUB — Publish/subscribe (fanout exchange)](#3-pub-sub-publishsubscribe-fanout-exchange)
-- [4-ROUTING — Direct exchange routing](#4-routing-direct-exchange-routing)
-- [5-TOPICS — Topic exchange](#5-topics-topic-exchange)
-- [6-REQUEST-REPLY — Request/reply pattern](#6-request-reply-requestreply-pattern)
-- [7-OTHER-EXCHANGES — Headers, exchange-to-exchange, consistent-hash](#7-other-exchanges)
-- [8-Exchange-Options — Alternate, dead-letter, manual ack](#8-exchange-options)
-- [Commands reference](#commands-reference)
+- [1-FIRST-RABBITMQ-APP — First producer/consumer app](#1-first-rabbitmq-app--first-producerconsumer-app)
+- [2-COMPETING-CONSUMERS — Competing consumers](#2-competing-consumers--competing-consumers)
+- [3-PUB-SUB — Publish/subscribe (fanout exchange)](#3-pub-sub--publishsubscribe-fanout-exchange)
+- [4-ROUTING — Direct exchange routing](#4-routing--direct-exchange-routing)
+- [5-TOPICS — Topic exchange](#5-topics--topic-exchange)
+- [6-REQUEST-REPLY — Request/reply pattern](#6-request-reply--requestreply-pattern)
+- [7-OTHER-EXCHANGES — Headers, exchange-to-exchange, consistent-hash](#7-other-exchanges--headers-exchange-to-exchange-consistent-hash)
+- [8-Exchange-Options — Alternate, dead-letter, manual ack](#8-exchange-options--alternate-dead-letter-manual-ack)
+- [9-Celery-with-RabbitMQ — Celery task queues end-to-end](#9-celery-with-rabbitmq--celery-task-queues-end-to-end)
 - [Diagrams index](#diagrams-index)
+- [Commands reference](#commands-reference)
+- [License / notes](#license--notes)
+- [Acknowledgements](#acknowledgements)
 
 ---
 
@@ -776,6 +838,74 @@ python 8-Exchange-Options/Accept-Reject-Messages/producer.py
 
 ---
 
+## 9-Celery-with-RabbitMQ — Celery task queues end-to-end
+
+**Files:** [`src/celery_app/`](9-Celery-with-RabbitMQ/src/celery_app/) · [`scripts/`](9-Celery-with-RabbitMQ/scripts/) · [`tests/`](9-Celery-with-RabbitMQ/tests/) · [`deploy/`](9-Celery-with-RabbitMQ/deploy/) · [chapter README](9-Celery-with-RabbitMQ/README.md) · [PLANS.md](9-Celery-with-RabbitMQ/PLANS.md)
+
+The largest module and the only one with a test suite. Unlike modules 1–8
+(raw Pika against a single broker), module 9 wires **Celery 5.7** on top of
+RabbitMQ with **Redis** as the result backend — the design in one sentence is
+*RabbitMQ carries work, Redis carries state*. It implements Chapter 5 of the
+book (see [Sources](#sources)), including 17 verified errata corrections where
+the book's snippets are outdated.
+
+### What it covers
+
+| Area | Highlights |
+|------|-----------|
+| Task design | Modular catalogue (`system`, `math`, `io`, `data`, `priority`, `workflows`, `periodic`) with idempotency keys in Redis |
+| Routing & priority | Four worker lanes, per-lane concurrency/prefetch/pool, `x-max-priority` bounded priorities |
+| Reliability | Late acks, retry with backoff + jitter, `expires=` handling, dead-letter exchange and replay script |
+| Results | Redis-backed tracking: `STARTED` state, progress updates, groups and chord fan-in callbacks |
+| Scheduling | Celery Beat intervals and crontab jobs, idempotent per-slot execution |
+| Security | Fernet payload encryption, SSRF allow-list, TLS/mTLS support, hardened vhost/user setup |
+| Observability | Structured logs, queue-depth checker, Flower support, Docker worker image |
+
+### Worker lanes
+
+One process per lane; the shell scripts read this table from
+`python -m celery_app.lanes` so code and tooling cannot drift.
+
+| Lane | Queues (`-Q`) | Concurrency | Prefetch | Pool |
+|------|---------------|-------------|----------|------|
+| `high` | `high_priority` | 5 | 1 | prefork |
+| `default_io` | `default,io` | 4 | 2 | prefork |
+| `cpu` | `cpu` | 2 | 1 | prefork |
+| `low` | `low_priority` | 2 | 2 | prefork |
+
+### Run
+
+Commands below run **inside `9-Celery-with-RabbitMQ/`**, not from the repository root. A Docker-based RabbitMQ + Redis stack replaces the standalone broker used by modules 1–8.
+
+```bash
+cd 9-Celery-with-RabbitMQ
+python -m pip install -r requirements.txt   # celery 5.7, redis, flower, cryptography, pika
+docker compose up -d                        # rabbitmq:4-management (5672/15672) + redis:7-alpine (6379)
+./scripts/start_workers.sh &                # start all four lanes
+./scripts/verify_setup.sh                   # exits 0 when broker → queue → worker → result round-trips
+
+python scripts/run_task.py --task celery_app.tasks.system.ping --wait
+python scripts/run_task.py --task celery_app.tasks.math.add --args '[4, 4]' --wait
+
+./scripts/run_e2e.sh --tier full            # lanes, Beat, pytest suite, teardown
+```
+
+Offline unit tests need no broker, Redis, or worker at all:
+
+```bash
+python -m pytest -q -m unit                 # 68 offline tests
+```
+
+### Where to read more
+
+| Document | Contents |
+|----------|----------|
+| [`9-Celery-with-RabbitMQ/README.md`](9-Celery-with-RabbitMQ/README.md) | Full architecture, environment configuration, task catalogue, chapter→code map, errata, troubleshooting |
+| [`9-Celery-with-RabbitMQ/PLANS.md`](9-Celery-with-RabbitMQ/PLANS.md) | Test-first implementation plan, verification evidence, audit ledger |
+| [`Chapter 5 source`](<9-Celery-with-RabbitMQ/Chapter 5 - Managing Asynchronous Tasks with Celery.md>) | Converted Markdown of the book chapter being implemented |
+
+---
+
 ## Diagrams index
 
 | # | Diagram | Location |
@@ -795,7 +925,7 @@ Mermaid flowcharts are embedded inline throughout this document (sections 3, 4, 
 
 ## Commands reference
 
-This section consolidates every command needed to run the examples across all 8 chapters, from starting RabbitMQ to executing each producer/consumer pair. Run all commands from the **repository root** unless noted otherwise.
+This section consolidates every command needed to run the examples across all nine chapters, from starting RabbitMQ to executing each producer/consumer pair. Run all commands from the **repository root** unless noted otherwise.
 
 ### Start RabbitMQ with Docker
 
@@ -1089,8 +1219,47 @@ python 8-Exchange-Options/Accept-Reject-Messages/producer.py
 
 Press `Ctrl+C` in each consumer terminal to stop consuming when finished.
 
+### Chapter 9 — Celery with RabbitMQ
+
+Directory: `9-Celery-with-RabbitMQ/`
+
+This chapter is self-contained: it brings up its own RabbitMQ + Redis stack with Docker Compose (no separate broker install or standalone Pika clients needed) and runs everything through helper scripts. Unlike the other chapters, run these commands from **inside the chapter directory**:
+
+```bash
+cd 9-Celery-with-RabbitMQ
+
+# 1. Broker (RabbitMQ 4.x on 5672/15672) + result backend (Redis 7 on 6379)
+docker compose up -d
+docker compose ps
+
+# 2. Python dependencies for the Celery app
+python -m pip install -r requirements.txt
+
+# 3. Start the four worker lanes and verify the full round-trip
+./scripts/start_workers.sh &
+./scripts/verify_setup.sh
+
+# 4. Publish and wait for task results
+python scripts/run_task.py --task celery_app.tasks.system.ping --wait
+
+# 5. Offline unit tests (no broker, no Redis, no worker)
+python -m pytest -q -m unit
+
+# 6. Full end-to-end suite (integration + e2e + slow tiers)
+./scripts/run_e2e.sh --tier full
+```
+
 ---
 
 ## License / notes
 
 All examples are intended for local learning and routing demonstrations, not production reliability. They use `auto_ack=True` by default (except where noted), non-persistent messages, no publisher confirms, and temporary/exclusive queues that disappear when their consumer disconnects.
+
+---
+
+## Acknowledgements
+
+Sincere thanks to the two sources this project stands on (see [Sources](#sources)):
+
+- 📖 **Walter Oliveira**, author of the book *Python with RabbitMQ: Scalable messaging with Python* (2025). His Chapter 5 — "Managing Asynchronous Tasks with Celery" — is the blueprint for module 9; where his snippets needed corrections for current Celery/RabbitMQ versions, the [errata in the chapter README](9-Celery-with-RabbitMQ/README.md#chapter-errata-applied-here) documents them.
+- ▶️ **Brian Delaney ([jumpstartCS](https://www.youtube.com/@jumpstartcs))**, for the free RabbitMQ tutorial series and its [companion code repository](https://github.com/delaneybrian/jumpstartCS-rabbitmq-python) — the foundation for modules 1–8 in this repository.
